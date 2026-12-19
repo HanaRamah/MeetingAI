@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -23,6 +24,7 @@ from src.config import (
     ALL_MEETINGS,
     AMI_ANNOTATIONS_ZIP_URL,
     AMI_HEADSET_AUDIO_BASE_URL,
+    AMI_HF_MIRROR_URL_TEMPLATE,
     AMI_MIRROR_FALLBACK_URL_TEMPLATE,
     DEFAULT_SPEAKER_CODES,
     MAX_CLIP_DURATION_SEC,
@@ -750,7 +752,11 @@ def prepare_ami_dataset(
 # ---------------------------------------------------------------------------
 
 
-def download_file_with_fallback(urls: Sequence[str], dest_path: Path) -> Path:
+def download_file_with_fallback(
+    urls: Sequence[str],
+    dest_path: Path,
+    unavailable_hosts: Optional[set[str]] = None,
+) -> Path:
     """Download a file trying primary URL first, then fallback URLs."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     if dest_path.exists() and dest_path.stat().st_size > 0:
@@ -758,7 +764,13 @@ def download_file_with_fallback(urls: Sequence[str], dest_path: Path) -> Path:
 
     last_err: Optional[Exception] = None
     tmp_dest = dest_path.with_suffix(dest_path.suffix + ".part")
-    for url in urls:
+    candidates = [
+        u
+        for u in urls
+        if unavailable_hosts is None
+        or urllib.parse.urlparse(u).netloc not in unavailable_hosts
+    ] or list(urls)
+    for idx, url in enumerate(candidates):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "MeetingAI/1.0"})
             with urllib.request.urlopen(req, timeout=120) as resp, tmp_dest.open("wb") as out:
@@ -769,6 +781,14 @@ def download_file_with_fallback(urls: Sequence[str], dest_path: Path) -> Path:
             last_err = err
             if tmp_dest.exists():
                 tmp_dest.unlink(missing_ok=True)
+            if (
+                unavailable_hosts is not None
+                and isinstance(err, urllib.error.HTTPError)
+                and err.code in (502, 503, 504)
+            ):
+                unavailable_hosts.add(urllib.parse.urlparse(url).netloc)
+            if idx < len(candidates) - 1:
+                print(f"  Mirror {urllib.parse.urlparse(url).netloc} failed ({err}); trying fallback...")
     raise RuntimeError(f"Failed to download {dest_path.name} from {urls}: {last_err}")
 
 
@@ -806,6 +826,7 @@ def download_ami_edinburgh_corpus(
             zip_path.unlink(missing_ok=True)
 
     # 2. Download Mix-Headset WAV files
+    unavailable_hosts: set[str] = set()
     for idx, meeting_id in enumerate(target_meetings, start=1):
         wav_name = f"{meeting_id}.Mix-Headset.wav"
         dest_wav = audio_dir / wav_name
@@ -814,5 +835,10 @@ def download_ami_edinburgh_corpus(
             continue
         primary_url = f"{AMI_HEADSET_AUDIO_BASE_URL.rstrip('/')}/{wav_name}"
         fallback_url = AMI_MIRROR_FALLBACK_URL_TEMPLATE.format(meeting_id=meeting_id)
+        hf_mirror_url = AMI_HF_MIRROR_URL_TEMPLATE.format(meeting_id=meeting_id)
         print(f"[{idx}/{len(target_meetings)}] Downloading {wav_name} ...")
-        download_file_with_fallback([primary_url, fallback_url], dest_wav)
+        download_file_with_fallback(
+            [primary_url, fallback_url, hf_mirror_url],
+            dest_wav,
+            unavailable_hosts=unavailable_hosts,
+        )

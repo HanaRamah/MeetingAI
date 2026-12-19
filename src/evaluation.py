@@ -20,7 +20,15 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from src.alignment import OVERLAPPING_SPEECH_LIMITATION
-from src.asr_whisper import WhisperTranscriber
+from src.asr_whisper import TranscribedSegment, WhisperTranscriber
+
+try:
+    import jiwer as _jiwer  # type: ignore
+
+    HAS_JIWER = hasattr(_jiwer, "process_words")
+except ImportError:
+    _jiwer = None
+    HAS_JIWER = False
 from src.audio_processing import (
     SpeechChunk,
     detect_speech_vad,
@@ -110,7 +118,21 @@ def compute_wer_details(reference: str, hypothesis: str, normalize: bool = True)
             hyp_words=m,
         )
 
-    # DP table storing (cost, subs, dels, ins) cleanly in two rows
+    if HAS_JIWER:
+        out = _jiwer.process_words(ref_str, hyp_str)
+        subs = int(out.substitutions)
+        dels = int(out.deletions)
+        ins = int(out.insertions)
+        return WERResult(
+            wer=round((subs + dels + ins) / float(n), 6),
+            substitutions=subs,
+            deletions=dels,
+            insertions=ins,
+            ref_words=n,
+            hyp_words=m,
+        )
+
+    # Fallback pure-Python DP table storing (cost, subs, dels, ins) in two rows
     prev_cost = list(range(m + 1))
     prev_s = [0] * (m + 1)
     prev_d = [0] * (m + 1)
@@ -222,6 +244,7 @@ def evaluate_asr_on_heldout_meetings(
     baseline_transcriber: WhisperTranscriber,
     finetuned_transcriber: WhisperTranscriber,
     vad_config: Optional[VADConfig] = None,
+    finetuned_segments_out: Optional[Dict[str, List[TranscribedSegment]]] = None,
 ) -> Dict[str, object]:
     """Compare Baseline and Fine-Tuned Whisper on held-out test audio.
 
@@ -233,16 +256,15 @@ def evaluate_asr_on_heldout_meetings(
     """
     cfg = vad_config or VADConfig()
 
-    base_refs: List[str] = []
-    base_hyps: List[str] = []
-    ft_hyps: List[str] = []
+    base_s = base_d = base_i = base_ref_w = base_hyp_w = 0
+    ft_s = ft_d = ft_i = ft_ref_w = ft_hyp_w = 0
 
     base_total_sec = 0.0
     ft_total_sec = 0.0
     total_audio_sec = 0.0
     per_meeting_reports: List[Dict[str, object]] = []
 
-    for meeting_id in meeting_ids:
+    for idx, meeting_id in enumerate(meeting_ids, start=1):
         wav_path = audio_dir / f"{meeting_id}.Mix-Headset.wav"
         audio, sr = load_audio_mono_16k(wav_path, target_sr=TARGET_SAMPLE_RATE, normalize=True)
         audio_dur = audio.size / float(sr)
@@ -252,6 +274,12 @@ def evaluate_asr_on_heldout_meetings(
         vad_chunks: List[SpeechChunk] = detect_speech_vad(audio, config=cfg)
         ref_text = build_meeting_reference_text(
             reference_segments_by_meeting.get(meeting_id, [])
+        )
+
+        print(
+            f"  [{idx}/{len(meeting_ids)}] {meeting_id} ({audio_dur / 60:.1f} min, "
+            f"{len(vad_chunks)} VAD chunks) ...",
+            flush=True,
         )
 
         t0 = time.perf_counter()
@@ -264,15 +292,32 @@ def evaluate_asr_on_heldout_meetings(
         ft_elapsed = time.perf_counter() - t1
         ft_hyp = " ".join(s.text for s in ft_segs)
 
+        if finetuned_segments_out is not None:
+            finetuned_segments_out[meeting_id] = ft_segs
+
         base_total_sec += base_elapsed
         ft_total_sec += ft_elapsed
 
         base_wer = compute_wer_details(ref_text, base_hyp, normalize=True)
         ft_wer = compute_wer_details(ref_text, ft_hyp, normalize=True)
 
-        base_refs.append(ref_text)
-        base_hyps.append(base_hyp)
-        ft_hyps.append(ft_hyp)
+        base_s += base_wer.substitutions
+        base_d += base_wer.deletions
+        base_i += base_wer.insertions
+        base_ref_w += base_wer.ref_words
+        base_hyp_w += base_wer.hyp_words
+
+        ft_s += ft_wer.substitutions
+        ft_d += ft_wer.deletions
+        ft_i += ft_wer.insertions
+        ft_ref_w += ft_wer.ref_words
+        ft_hyp_w += ft_wer.hyp_words
+
+        print(
+            f"    baseline WER={base_wer.wer * 100:.2f}% ({base_elapsed:.1f}s) | "
+            f"finetuned WER={ft_wer.wer * 100:.2f}% ({ft_elapsed:.1f}s)",
+            flush=True,
+        )
 
         per_meeting_reports.append(
             {
@@ -286,8 +331,22 @@ def evaluate_asr_on_heldout_meetings(
             }
         )
 
-    agg_base = compute_corpus_wer(base_refs, base_hyps, normalize=True)
-    agg_ft = compute_corpus_wer(base_refs, ft_hyps, normalize=True)
+    agg_base = WERResult(
+        wer=round((base_s + base_d + base_i) / float(base_ref_w), 6) if base_ref_w > 0 else 0.0,
+        substitutions=base_s,
+        deletions=base_d,
+        insertions=base_i,
+        ref_words=base_ref_w,
+        hyp_words=base_hyp_w,
+    )
+    agg_ft = WERResult(
+        wer=round((ft_s + ft_d + ft_i) / float(ft_ref_w), 6) if ft_ref_w > 0 else 0.0,
+        substitutions=ft_s,
+        deletions=ft_d,
+        insertions=ft_i,
+        ref_words=ft_ref_w,
+        hyp_words=ft_hyp_w,
+    )
 
     rel_improvement_pct = (
         ((agg_base.wer - agg_ft.wer) / agg_base.wer * 100.0)

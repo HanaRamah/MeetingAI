@@ -306,10 +306,16 @@ def run_whisper_finetuning(
     use_fp16 = bool(config.fp16 and torch.cuda.is_available())
 
     # Compatibility with both `eval_strategy` (Transformers >= 4.41)
-    # and `evaluation_strategy` (older Transformers)
+    # and `evaluation_strategy` (older Transformers), and `warmup_steps`
+    # accepting a float ratio in Transformers 5.x (where `warmup_ratio` was removed).
     sig_params = inspect.signature(Seq2SeqTrainingArguments.__init__).parameters
     eval_kwarg_name = (
         "eval_strategy" if "eval_strategy" in sig_params else "evaluation_strategy"
+    )
+    warmup_kwarg = (
+        {"warmup_ratio": config.warmup_ratio}
+        if "warmup_ratio" in sig_params
+        else {"warmup_steps": config.warmup_ratio}
     )
 
     training_kwargs: Dict[str, Any] = {
@@ -318,7 +324,7 @@ def run_whisper_finetuning(
         "per_device_eval_batch_size": config.per_device_eval_batch_size,
         "gradient_accumulation_steps": config.gradient_accumulation_steps,
         "learning_rate": config.learning_rate,
-        "warmup_ratio": config.warmup_ratio,
+        **warmup_kwarg,
         "weight_decay": config.weight_decay,
         "num_train_epochs": config.num_train_epochs,
         "fp16": use_fp16,

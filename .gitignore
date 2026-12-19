@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Large AMI dataset & generated clips/checkpoints
+data/
+annotations/
+audio/
+audios/
+checkpoints/
+outputs/
+*.zip

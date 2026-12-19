@@ -25,7 +25,7 @@ from src.alignment import (
     export_transcript_json,
     export_transcript_txt,
 )
-from src.asr_whisper import WhisperTranscriber
+from src.asr_whisper import TranscribedSegment, WhisperTranscriber
 from src.audio_processing import detect_speech_vad, load_audio_mono_16k
 from src.config import (
     ANNOTATIONS_DIR,
@@ -155,7 +155,8 @@ def main() -> None:
         )
     )
 
-    print(f"Evaluating ASR WER and processing speed on {len(present_meetings)} test meeting(s)...")
+    print(f"Evaluating ASR WER and processing speed on {len(present_meetings)} test meeting(s)...", flush=True)
+    ft_segments_by_meeting: Dict[str, List[TranscribedSegment]] = {}
     asr_report = evaluate_asr_on_heldout_meetings(
         meeting_ids=present_meetings,
         audio_dir=args.audio_dir,
@@ -163,6 +164,7 @@ def main() -> None:
         baseline_transcriber=baseline_transcriber,
         finetuned_transcriber=finetuned_transcriber,
         vad_config=vad_cfg,
+        finetuned_segments_out=ft_segments_by_meeting,
     )
 
     print("Evaluating Frozen ECAPA-TDNN + K-means Speaker Diarization & exporting transcripts...")
@@ -196,8 +198,10 @@ def main() -> None:
             }
         )
 
-        # Generate and save example aligned speaker transcript using fine-tuned Whisper
-        ft_segs = finetuned_transcriber.transcribe_chunks(audio, vad_chunks, sr=sr)
+        # Reuse fine-tuned transcripts computed above (avoid transcribing test audio twice)
+        ft_segs = ft_segments_by_meeting.get(m_id)
+        if ft_segs is None:
+            ft_segs = finetuned_transcriber.transcribe_chunks(audio, vad_chunks, sr=sr)
         aligned_entries = align_transcript_with_speakers(ft_segs, pred_turns)
         (transcripts_dir / f"{m_id}_transcript.txt").write_text(
             export_transcript_txt(aligned_entries), encoding="utf-8"

@@ -40,6 +40,9 @@ AMI_HEADSET_AUDIO_BASE_URL = (
 AMI_MIRROR_FALLBACK_URL_TEMPLATE = (
     "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/{meeting_id}/audio/{meeting_id}.Mix-Headset.wav"
 )
+AMI_HF_MIRROR_URL_TEMPLATE = (
+    "https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/main/amicorpus/{meeting_id}/audio/{meeting_id}.Mix-Headset.wav"
+)
 AMI_ANNOTATIONS_ZIP_URL = (
     "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip"
 )
