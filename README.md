@@ -71,22 +71,7 @@ MeetingAI/
 
 ---
 
-## 3. Team Responsibilities Template (Section 7)
-
-Fill in team member names and university IDs before final submission:
-
-| Student Name | University ID | Assigned Module(s) | Primary Files |
-| :--- | :--- | :--- | :--- |
-| *[Member 1]* | *[ID]* | Dataset Preparation & AMI XML Parsing | `src/dataset_prep.py`, `scripts/download_ami.py`, `scripts/prepare_dataset.py` |
-| *[Member 2]* | *[ID]* | Audio Processing, Acoustic Features & Energy VAD | `src/audio_processing.py` |
-| *[Member 3]* | *[ID]* | Whisper Baseline & Bonus Auto-Language Multilingual ASR | `src/asr_whisper.py` |
-| *[Member 4]* | *[ID]* | Whisper Fine-Tuning (LoRA / Full) on AMI | `src/fine_tuning.py`, `scripts/train_whisper.py` |
-| *[Member 5]* | *[ID]* | ECAPA-TDNN Speaker Diarization, Alignment & Evaluation | `src/diarization.py`, `src/alignment.py`, `src/evaluation.py`, `scripts/evaluate_system.py` |
-| *[Member 6]* | *[ID]* | GUI Lead & End-to-End System Integration | `app.py`, `src/pipeline.py`, `scripts/run_inference.py` |
-
----
-
-## 4. Official AMI Edinburgh Scenario-Only Split
+## 3. Official AMI Edinburgh Scenario-Only Split
 
 All 4 session parts (`a`, `b`, `c`, `d`) are kept together per session (60 mixed headset recordings total):
 
@@ -98,7 +83,7 @@ All 4 session parts (`a`, `b`, `c`, `d`) are kept together per session (60 mixed
 
 ---
 
-## 5. How to Run Everything
+## 4. How to Run Everything
 
 ### A. Local Setup & Running Offline Dummy Unit Tests
 
@@ -131,13 +116,13 @@ export MEETINGAI_AUDIO_DIR="/content/drive/MyDrive/MeetingAI/audio"
 export HF_HOME="/content/drive/MyDrive/MeetingAI/hf_cache"
 ```
 
-#### Step 1 — Download the 60 AMI WAVs (~3.5 GB) & Manual Annotations v1.6.2 (22 MB)
+#### Step 1: Download the 60 AMI WAVs (~3.5 GB) & Manual Annotations v1.6.2 (22 MB)
 ```bash
 python3 scripts/download_ami.py --split all
 ```
 *(Downloads `ES2002a.Mix-Headset.wav` … `ES2016d.Mix-Headset.wav` into `audio/` and extracts `words/`, `segments/`, and `corpusResources/` into `annotations/`, skipping files already on Drive.)*
 
-#### Step 2 — Parse AMI XMLs & Prepare Paired Non-Overlapping Clips (`<= 30s`)
+#### Step 2: Parse AMI XMLs & Prepare Paired Non-Overlapping Clips (`<= 30s`)
 ```bash
 python3 scripts/prepare_dataset.py
 ```
@@ -147,7 +132,7 @@ Outputs (persisted on Drive and reused automatically on subsequent runs):
 - `data/manifests/validation_manifest.csv` & `validation_manifest.json`
 - `data/manifests/reference_segments_test.json` (reference timestamps/text for test evaluation only)
 
-#### Step 3 — Fine-Tune `openai/whisper-small.en` (1–3 Epochs)
+#### Step 3: Fine-Tune `openai/whisper-small.en` (1–3 Epochs)
 Parameter-efficient **LoRA** fine-tuning (default, fast on Colab T4 GPU; auto-resumes & auto-reuses from Drive):
 ```bash
 python3 scripts/train_whisper.py \
@@ -167,9 +152,9 @@ python3 scripts/train_whisper.py \
 ```
 Saves intermediate `checkpoint-*` folders and the final best validation-WER checkpoint along with `training_config.json` and `training_summary.json` directly to `$MEETINGAI_DRIVE_DIR/checkpoints/whisper-small-en-ami-best`.
 
-#### Step 4 — Held-Out Test Evaluation (Baseline vs. Fine-Tuned WER, Timing & Speaker Diarization)
+#### Step 4: Held-Out Test Evaluation (Baseline vs. Fine-Tuned WER, Timing & Speaker Diarization)
 ```bash
-python3 scripts/evaluate_system.py
+python3 scripts/evaluate_system.py --energy-threshold 0.002 --force
 ```
 Runs both original `openai/whisper-small.en` and the fine-tuned checkpoint on `ES2004a–d` and `ES2014a–d` using **identical blind energy-based VAD segmentation, identical decoding, and identical text normalization** (zero reference input at test time), and evaluates ECAPA-TDNN + K-means speaker turns against AMI reference timestamps via **Hungarian label-matched agreement**. Saves:
 - `outputs/full_evaluation_report.json` (Test WER before/after fine-tuning, processing time, RTF, speaker agreement, overlap ratio)
@@ -219,7 +204,7 @@ python3 scripts/run_inference.py path/to/meeting.wav --model-mode dummy --speake
 
 ---
 
-## 6. Simultaneous / Overlapping Speech Handling & Limitations
+## 5. Simultaneous / Overlapping Speech Handling & Limitations
 
 - **During Fine-Tuning Dataset Preparation (`src/dataset_prep.py`)**: All speaker segments across channels `A`–`D` within each meeting are cross-checked for temporal intersection. Any segment overlapping another speaker's interval is flagged (`is_overlapping = True`) and **excluded** from Whisper fine-tuning clips so training pairs contain clean single-speaker speech.
 - **At Inference Time (`src/diarization.py` & `src/alignment.py`)**: Because MeetingAI operates on single-channel mixed audio (`*.Mix-Headset.wav` or uploaded WAV/MP3) without blind source separation:
@@ -228,14 +213,3 @@ python3 scripts/run_inference.py path/to/meeting.wav --model-mode dummy --speake
   3. Timestamp-overlap alignment assigns each recognized text segment to the speaker turn with maximum temporal overlap.
 - **During Speaker Evaluation (`src/evaluation.py`)**: Reference frames with `>= 2` simultaneous active speakers are tracked explicitly (`overlap_speech_ratio`), and Hungarian label-matched speaker agreement is reported **both** on single-speaker regions (`label_matched_accuracy_non_overlap`) and across all active speech (`label_matched_accuracy_all_speech`).
 
----
-
-## 7. Submission Deliverables Checklist (Section 7)
-
-- [x] Python source code (`src/`, `scripts/`, `tests/`) & dependencies (`requirements.txt`)
-- [x] Working Streamlit GUI (`app.py`) + execution instructions (`README.md`)
-- [x] Team member names, IDs, and assigned modules (Section 3 table above)
-- [x] Official split IDs (`data/manifests/splits.json`)
-- [x] Fine-tuned Whisper checkpoint & training configuration (`checkpoints/whisper-small-en-ami-best/` & `training_config.json`)
-- [x] Validation & held-out test WER, timing, and speaker evaluation results (`checkpoints/.../training_summary.json` & `outputs/full_evaluation_report.json`)
-- [x] Example exported transcripts (`outputs/example_transcripts/*.txt` & `*.json`)
