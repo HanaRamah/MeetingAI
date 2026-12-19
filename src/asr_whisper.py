@@ -282,7 +282,13 @@ class HuggingFaceWhisperBackend:
             base_model = WhisperForConditionalGeneration.from_pretrained(
                 resolved_base, torch_dtype=self.dtype
             )
-            self.model = PeftModel.from_pretrained(base_model, str(path_obj))
+            peft_model = PeftModel.from_pretrained(base_model, str(path_obj))
+            # Fold LoRA low-rank matrices directly into base linear weights for zero-overhead inference
+            self.model = (
+                peft_model.merge_and_unload()
+                if hasattr(peft_model, "merge_and_unload")
+                else peft_model
+            )
         else:
             if path_obj.exists() or "/" in model_id_or_path:
                 proc_source = (

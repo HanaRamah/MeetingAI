@@ -157,12 +157,12 @@ def render_app() -> None:
         st.subheader("🎚️ Energy-Based VAD")
         energy_threshold = st.slider(
             "RMS Energy Threshold",
-            min_value=0.005,
-            max_value=0.200,
-            value=0.025,
-            step=0.005,
+            min_value=0.001,
+            max_value=0.100,
+            value=0.002,
+            step=0.001,
             format="%.3f",
-            help="Short-frame (25 ms window, 10 ms hop) normalized RMS energy threshold.",
+            help="Short-frame (25 ms window, 10 ms hop) normalized RMS energy threshold (0.002 recommended for full AMI meetings).",
         )
         merge_gap_sec = st.slider(
             "Merge Gap (seconds)",

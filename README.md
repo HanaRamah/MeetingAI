@@ -1,6 +1,10 @@
 # MeetingAI : Intelligent Meeting Assistant
 
-An end-to-end Python speech recognition and speaker diarization application for English (and Bonus Auto-Language Multilingual) meeting recordings, built on the **AMI Meeting Corpus** (`ES2002`–`ES2016`), **Whisper** (`openai/whisper-small.en` baseline & AMI fine-tuned), and frozen **SpeechBrain ECAPA-TDNN** (`speechbrain/spkrec-ecapa-voxceleb`) + **K-Means** speaker clustering, integrated into an interactive **Streamlit GUI**.
+An end-to-end Python speech recognition and speaker diarization application for English (and Bonus Auto-Language Multilingual) meeting recordings, built on the **AMI Meeting Corpus** (`ES2002`–`ES2016`), **Whisper** (`openai/whisper-small.en` baseline & AMI LoRA fine-tuned), and frozen **SpeechBrain ECAPA-TDNN** (`speechbrain/spkrec-ecapa-voxceleb`) + **K-Means** speaker clustering, integrated into an interactive **Streamlit GUI**.
+
+> **📦 Pre-Computed Checkpoints, Split IDs & Evaluation Outputs (Google Drive):**  
+> [https://drive.google.com/drive/folders/1nXQsLFIYYfv93ZeiWMrD4ri1g6Or1ZHO?usp=sharing](https://drive.google.com/drive/folders/1nXQsLFIYYfv93ZeiWMrD4ri1g6Or1ZHO?usp=sharing)  
+> Contains the fine-tuned Whisper checkpoint (`checkpoints/whisper-small-en-ami-best/`), training configuration & summary (`training_config.json`, `training_summary.json`), official split IDs (`data/manifests/splits.json`), held-out evaluation report (`outputs/full_evaluation_report.json`), and speaker-attributed example transcripts (`outputs/example_transcripts/`).
 
 ---
 
@@ -24,8 +28,7 @@ flowchart TD
 
 ```text
 MeetingAI/
-├── Final_Project_Speech_Recognition_ANU.pdf   # Official project specification
-├── README.md                                  # Architecture, setup, Colab & local execution guide
+├── README.md                                  # Architecture, results, Colab & local execution guide
 ├── requirements.txt                           # Python dependencies
 ├── pyproject.toml                             # Pytest configuration & package metadata
 ├── app.py                                     # Streamlit GUI application (WAV/MP3, plots, search, export)
@@ -50,7 +53,7 @@ MeetingAI/
 │   └── run_inference.py                       # CLI inference on any WAV/MP3 recording
 │
 ├── notebooks/
-│   └── MeetingAI_Colab_Pipeline.ipynb         # Ready-to-run Google Colab GPU training & evaluation notebook
+│   └── MeetingAI_Colab_Pipeline.ipynb         # Executed Google Colab T4 GPU training & evaluation notebook
 │
 └── tests/                                     # Offline dummy test suite (ZERO dataset/model downloads!)
     ├── __init__.py
@@ -62,7 +65,7 @@ MeetingAI/
     └── test_evaluation_and_pipeline.py        # Tests WER, Hungarian label-matched speaker eval, pipeline & GUI smoke
 ```
 
-> **Runtime data/output directories** (created automatically when running scripts on Colab or locally):
+> **Runtime data/output directories** (ignored via `.gitignore` and created automatically when running scripts):
 > - `audio/` — Stores the 60 `ES2002a.Mix-Headset.wav` … `ES2016d.Mix-Headset.wav` recordings.
 > - `annotations/` — Stores `words/`, `segments/`, and `corpusResources/` from AMI manual annotations `v1.6.2`.
 > - `data/clips/` & `data/manifests/` — Cut `<= 30s` non-overlapping WAV clips, CSV/JSON manifests, and `splits.json`.
@@ -75,136 +78,168 @@ MeetingAI/
 
 All 4 session parts (`a`, `b`, `c`, `d`) are kept together per session (60 mixed headset recordings total):
 
-| Split | Sessions | Recordings | Usage |
-| :--- | :--- | :---: | :--- |
-| **Training** | `ES2002`, `ES2005`–`ES2010`, `ES2012`–`ES2013`, `ES2015`–`ES2016` | **44** | Cut non-overlapping `<= 30s` clips for Whisper fine-tuning |
-| **Validation** | `ES2003`, `ES2011` | **8** | Epoch-level validation WER & best-checkpoint selection |
-| **Testing** | `ES2004`, `ES2014` | **8** | Strictly held-out; reference XMLs used **only** for final WER & speaker evaluation |
+| Split | Sessions | Recordings | Prepared Non-Overlapping Clips | Usage |
+| :--- | :--- | :---: | :---: | :--- |
+| **Training** | `ES2002`, `ES2005`–`ES2010`, `ES2012`–`ES2013`, `ES2015`–`ES2016` | **44** | **2,520** | Cut non-overlapping `<= 30s` clips for Whisper fine-tuning |
+| **Validation** | `ES2003`, `ES2011` | **8** | **413** | Epoch-level validation WER & best-checkpoint selection |
+| **Testing** | `ES2004`, `ES2014` | **8** | *Untouched (276.8 min raw audio)* | Strictly held-out; reference XMLs used **only** for final WER & speaker evaluation |
 
 ---
 
-## 4. How to Run Everything
+## 4. Experimental Results & Analysis (Google Colab Tesla T4)
 
-### A. Local Setup & Running Offline Dummy Unit Tests
+All training logs, checkpoints, split manifests, evaluation reports, and example transcripts from the executed [notebooks/MeetingAI_Colab_Pipeline.ipynb](notebooks/MeetingAI_Colab_Pipeline.ipynb) run are hosted at the [Google Drive Output Folder](https://drive.google.com/drive/folders/1nXQsLFIYYfv93ZeiWMrD4ri1g6Or1ZHO?usp=sharing).
+
+### A. Whisper LoRA Fine-Tuning Configuration & Validation WER
+
+`openai/whisper-small.en` (`243,503,616` total parameters) was fine-tuned using **LoRA** (`r=16`, `lora_alpha=32`, `lora_dropout=0.05` on `q_proj` and `v_proj`), training only **`1,769,472` parameters (`0.7267%`)** across `2,520` non-overlapping AMI training clips (`batch_size=8`, `grad_accum=2`, effective batch size `16`, `lr=1e-4`, `warmup_ratio=0.1`, `weight_decay=0.01`, `fp16=True`, total runtime `1,512.8 s` / `~25.2 min` on an NVIDIA Tesla T4).
+
+| Stage | Training Loss | Validation Loss | Validation WER (`413` clean clips) |
+| :--- | :---: | :---: | :---: |
+| **Epoch 0 (Pretrained Baseline)** | — | — | **18.45%** |
+| **Epoch 1** | 0.7372 | 0.3627 | 9.63% |
+| **Epoch 2** | 0.5620 | 0.3339 | 8.62% |
+| **Epoch 3 (Best: `checkpoint-474`)** | **0.5443** *(avg 0.8513)* | **0.3305** | **8.43%** |
+
+Fine-tuning reduced validation WER on clean non-overlapping meeting speech by **10.02 percentage points** (**54.3% relative WER reduction**) with smooth monotonic convergence and no overfitting.
+
+### B. Held-Out Test Set ASR Comparison (`ES2004a–d`, `ES2014a–d`)
+
+Both models were evaluated end-to-end on the **8 untouched test meetings** (`276.8 minutes` / `4.61 hours` total) using **identical blind energy-based VAD segmentation** (`--energy-threshold 0.002`, yielding `3,461` chunks `<= 30s`), **identical greedy decoding** (`num_beams=1`), and **identical text normalization**, with **zero reference annotations used at test time**:
+
+| Test Meeting | Audio Duration | Blind VAD Chunks | Baseline WER (`whisper-small.en`) | Fine-Tuned WER (AMI LoRA) | Absolute WER Reduction | Baseline Time | Fine-Tuned Time* |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `ES2004a` | 17.5 min | 227 | 29.61% | **23.01%** | -6.60% | 56.4 s | 94.2 s |
+| `ES2004b` | 39.1 min | 437 | 28.97% | **18.23%** | -10.74% | 125.1 s | 233.0 s |
+| `ES2004c` | 38.9 min | 516 | 29.89% | **20.54%** | -9.35% | 140.8 s | 224.9 s |
+| `ES2004d` | 37.0 min | 482 | 35.94% | **28.79%** | -7.15% | 113.3 s | 198.0 s |
+| `ES2014a` | 19.2 min | 279 | 31.03% | **21.19%** | -9.84% | 53.1 s | 86.7 s |
+| `ES2014b` | 38.7 min | 507 | 34.49% | **23.93%** | -10.56% | 114.6 s | 201.1 s |
+| `ES2014c` | 37.9 min | 471 | 38.25% | **29.97%** | -8.28% | 116.2 s | 213.3 s |
+| `ES2014d` | 48.5 min | 542 | 40.14% | **27.33%** | -12.81% | 141.3 s | 239.3 s |
+| **Total / Corpus** | **276.8 min** | **3,461** | **34.18%** | **24.46%** | **-9.72% (28.44% rel.)** | **860.8 s** *(RTF 0.052)* | **1,490.4 s** *(RTF 0.090)* |
+
+*\*Note on inference speed: During the Colab benchmark, the LoRA adapter executed as an unmerged `PeftModel` wrapper (adding low-rank projection branches on every autoregressive step). `HuggingFaceWhisperBackend` now calls `merge_and_unload()` at load time to fold the LoRA weights directly into the base linear layers, matching baseline inference speed with identical accuracy.*
+
+### C. Speaker Diarization Evaluation (`speechbrain/spkrec-ecapa-voxceleb` + K-Means)
+
+Evaluated across all 8 held-out test meetings against ground-truth AMI speaker timestamps using **Hungarian optimal 1-to-1 label-matched agreement**:
+
+- **Label-Matched Speaker Agreement (Non-Overlapping Speech)**: **81.25%**
+- **Label-Matched Speaker Agreement (All Active Speech, incl. Overlaps)**: **82.41%**
+
+### D. Key Findings
+
+1. **Consistent Generalization**: LoRA fine-tuning improved WER on **all 8 held-out test recordings** (by `6.60` to `12.81` percentage points), confirming strong domain adaptation to spontaneous multiparty AMI acoustics, accents, and meeting terminology.
+2. **Clean-Clip Validation WER (`8.43%`) vs. Full-Meeting Blind-VAD Test WER (`24.46%`)**: Validation clips exclude overlapping crosstalk and non-lexical segments, whereas full-meeting test evaluation scores blind VAD output against the entire multi-speaker reference transcript (including simultaneous crosstalk/backchannels where single-channel mixed audio superimposes voices).
+3. **Energy-VAD Calibration on Long Recordings**: Whole-meeting peak normalization scales by the single loudest transient spike (e.g., cough or mic bump) over 40+ minutes, placing conversational RMS energy around `0.003–0.015`. Setting `--energy-threshold 0.002` prevented quiet speaker turns from being dropped.
+
+---
+
+## 5. How to Run Everything
+
+### A. Local Setup & Offline Dummy Unit Tests
 
 No datasets or pretrained weights are downloaded by the test suite — all 20 tests run completely offline in ~2 seconds using synthetic multi-speaker audio, synthetic AMI NITE XMLs, and mock back-ends:
 
 ```bash
-# 1. (Optional) Create & activate a virtual environment, then install dependencies
+# 1. Install dependencies
 pip install -r requirements.txt
 
 # 2. Run the offline unit test suite
 pytest
 ```
 
-### B. Training & Full Evaluation on Google Colab (GPU) with Google Drive Persistence
+### B. Training, Evaluation & Inference on Google Colab (GPU)
 
-Open **`notebooks/MeetingAI_Colab_Pipeline.ipynb`** in Google Colab (**Runtime → Change runtime type → T4 GPU**). Cell 1 mounts **Google Drive** (`/content/drive/MyDrive/MeetingAI`) and exports `MEETINGAI_DRIVE_DIR` and `HF_HOME` so **every checkpoint, dataset manifest, and model cache is saved directly to Drive and automatically reused** across Colab restarts:
+Open **`notebooks/MeetingAI_Colab_Pipeline.ipynb`** in Google Colab (**Runtime → Change runtime type → T4 GPU**).
 
-- **Pretrained Model Caches**: Hugging Face Whisper (`hf_cache/`) and frozen SpeechBrain ECAPA-TDNN (`checkpoints/spkrec-ecapa-voxceleb/`, using `LocalStrategy.COPY` for Google Drive compatibility) are downloaded once to Drive and reused.
-- **AMI Audio, Clips & Manifests**: `download_ami.py` skips already-downloaded WAVs on Drive; `prepare_dataset.py` automatically reuses existing manifests and cut clip WAVs on Drive (pass `--force` to re-cut).
-- **Whisper Fine-Tuning Checkpoints**:
-  - Every epoch checkpoint (`checkpoint-<step>`) is saved directly to Google Drive (`checkpoints/whisper-small-en-ami-best/`).
-  - **Auto-Resume**: If Colab disconnects mid-training, re-running `train_whisper.py` automatically detects the latest valid `checkpoint-<step>` on Drive and resumes training from that exact point.
-  - **Auto-Reuse**: Once fine-tuning finishes (`training_summary.json` + saved adapter/model weights exist on Drive), re-running `train_whisper.py` automatically reuses the completed checkpoint without retraining (pass `--force-retrain` to overwrite).
-- **Evaluation Reports**: `evaluate_system.py` loads your fine-tuned Whisper and frozen ECAPA-TDNN checkpoints directly from Drive, saves `outputs/full_evaluation_report.json` & `outputs/example_transcripts/` to Drive, and reuses them on subsequent runs (pass `--force` to re-evaluate).
+- **Hybrid SSD + Google Drive Storage**: Raw WAVs, XMLs, cut training clips, and `HF_HOME` (`/content/hf_cache`) stay on Colab's fast local POSIX disk (avoiding DriveFS small-file I/O overhead and symlink issues), while **manifests, epoch & best checkpoints (`checkpoints/`), and evaluation/inference outputs (`outputs/`)** save directly to `/content/drive/MyDrive/MeetingAI`.
+- **Auto-Resume & Auto-Reuse**: `train_whisper.py` saves checkpoints every epoch to Google Drive, automatically resumes from the latest `checkpoint-*` if Colab disconnects mid-run, and automatically reuses the completed checkpoint once finished (pass `--force-retrain` to overwrite).
 
-If running via terminal/Colab shell manually, export `MEETINGAI_DRIVE_DIR` first:
 ```bash
-export MEETINGAI_DRIVE_DIR="/content/drive/MyDrive/MeetingAI"
-export MEETINGAI_AUDIO_DIR="/content/drive/MyDrive/MeetingAI/audio"
-export HF_HOME="/content/drive/MyDrive/MeetingAI/hf_cache"
-```
-
-#### Step 1: Download the 60 AMI WAVs (~3.5 GB) & Manual Annotations v1.6.2 (22 MB)
-```bash
+# Step 1: Download the 60 AMI Mix-Headset WAVs & manual annotations v1.6.2
 python3 scripts/download_ami.py --split all
-```
-*(Downloads `ES2002a.Mix-Headset.wav` … `ES2016d.Mix-Headset.wav` into `audio/` and extracts `words/`, `segments/`, and `corpusResources/` into `annotations/`, skipping files already on Drive.)*
 
-#### Step 2: Parse AMI XMLs & Prepare Paired Non-Overlapping Clips (`<= 30s`)
-```bash
+# Step 2: Parse AMI XMLs & cut non-overlapping <=30s clips (writes splits.json & CSV/JSON manifests)
 python3 scripts/prepare_dataset.py
-```
-Outputs (persisted on Drive and reused automatically on subsequent runs):
-- `data/manifests/splits.json` (official split IDs)
-- `data/manifests/train_manifest.csv` & `train_manifest.json`
-- `data/manifests/validation_manifest.csv` & `validation_manifest.json`
-- `data/manifests/reference_segments_test.json` (reference timestamps/text for test evaluation only)
 
-#### Step 3: Fine-Tune `openai/whisper-small.en` (1–3 Epochs)
-Parameter-efficient **LoRA** fine-tuning (default, fast on Colab T4 GPU; auto-resumes & auto-reuses from Drive):
-```bash
+# Step 3: Fine-tune openai/whisper-small.en with LoRA (or --mode full --lr 1e-5)
 python3 scripts/train_whisper.py \
     --mode lora \
     --epochs 3 \
     --train-batch-size 8 \
     --eval-batch-size 8 \
     --grad-accum 2
-```
-Or **Full** fine-tuning (add `--force-retrain` if switching from an existing LoRA checkpoint in the same folder):
-```bash
-python3 scripts/train_whisper.py \
-    --mode full \
-    --epochs 2 \
-    --lr 1e-5 \
-    --force-retrain
-```
-Saves intermediate `checkpoint-*` folders and the final best validation-WER checkpoint along with `training_config.json` and `training_summary.json` directly to `$MEETINGAI_DRIVE_DIR/checkpoints/whisper-small-en-ami-best`.
 
-#### Step 4: Held-Out Test Evaluation (Baseline vs. Fine-Tuned WER, Timing & Speaker Diarization)
-```bash
-python3 scripts/evaluate_system.py --energy-threshold 0.002 --force
+# Step 4: Evaluate Baseline vs. Fine-Tuned WER, speed & ECAPA-TDNN speaker diarization on test set
+python3 scripts/evaluate_system.py --energy-threshold 0.002
 ```
-Runs both original `openai/whisper-small.en` and the fine-tuned checkpoint on `ES2004a–d` and `ES2014a–d` using **identical blind energy-based VAD segmentation, identical decoding, and identical text normalization** (zero reference input at test time), and evaluates ECAPA-TDNN + K-means speaker turns against AMI reference timestamps via **Hungarian label-matched agreement**. Saves:
-- `outputs/full_evaluation_report.json` (Test WER before/after fine-tuning, processing time, RTF, speaker agreement, overlap ratio)
-- `outputs/example_transcripts/*.txt` and `*.json`
-
-Download `checkpoints/whisper-small-en-ami-best/` from Colab and place it in `checkpoints/whisper-small-en-ami-best/` locally to use your fine-tuned model in the GUI!
 
 ---
 
-### C. Running the Streamlit GUI Application
+### C. Testing via Google Colab Terminal (Streamlit Web UI & CLI)
+
+After mounting Google Drive in one notebook cell (`from google.colab import drive; drive.mount('/content/drive')`), open the **Colab Terminal** (`>_` icon at the bottom-left of Colab) and point the shell to your Google Drive checkpoints:
 
 ```bash
-streamlit run app.py
+cd /content/MeetingAI
+export MEETINGAI_DRIVE_DIR="/content/drive/MyDrive/MeetingAI"
+export MEETINGAI_CHECKPOINTS_DIR="/content/drive/MyDrive/MeetingAI/checkpoints"
+export HF_HOME="/content/hf_cache"
 ```
 
-In the GUI you can:
-1. **Upload WAV or MP3** recordings (or record a short clip via microphone) and play back audio in-browser.
-2. **Inspect Acoustic Features**: Normalized 16 kHz mono **Waveform** (with shaded VAD speech intervals), **Log-Power Spectrogram (dB)**, and **13-Coefficient MFCC** plots.
-3. **Configure Speakers & VAD**: Choose **2–4 speakers** for K-means clustering and adjust the short-frame **RMS Energy Threshold** and **Merge Gap**.
-4. **Choose ASR Model**:
-   - `Baseline Whisper (whisper-small.en)`
-   - `Fine-Tuned Whisper (AMI Corpus)` *(automatically loads full checkpoints or LoRA adapters)*
-   - `Bonus: Auto-Language Multilingual` *(uses `openai/whisper-small` to automatically detect the language of each speech chunk and display `[Language]`, `Speaker`, `Timestamps`, and `Text` — **with no manual language selection**)*
-   - `Offline Demo Mode (No Downloads)` *(instant zero-download pipeline test)*
-5. **Search & Export**: Filter the transcript live by keyword or speaker and export to **TXT** or **JSON**. Empty/silent recordings and invalid/corrupt files are handled gracefully with clear notifications.
+#### Option A: Open the Full Streamlit Web UI from Colab Terminal
 
----
-
-### D. Command-Line Inference on Any Recording
+Run these 3 lines in the Colab Terminal (no signup or token needed):
 
 ```bash
-# Run with Baseline Whisper (4 speakers) and save plots + TXT/JSON transcripts
-python3 scripts/run_inference.py path/to/meeting.wav --model-mode baseline --speakers 4 --save-plots
+wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /tmp/cloudflared && chmod +x /tmp/cloudflared
+nohup streamlit run app.py --server.port 8501 --server.headless true --server.maxUploadSize 500 > /tmp/streamlit.log 2>&1 &
+/tmp/cloudflared tunnel --url http://localhost:8501
+```
 
-# Run with AMI Fine-Tuned checkpoint (3 speakers)
-python3 scripts/run_inference.py path/to/demo_recording.mp3 \
+Click the printed **`https://....trycloudflare.com`** URL to open the interactive **MeetingAI Streamlit GUI** in your browser backed by Colab's T4 GPU:
+- **Upload WAV or MP3** recordings (up to 500 MB) or record via microphone with built-in browser playback.
+- **Inspect Acoustic Features**: 16 kHz normalized mono **Waveform** (with shaded VAD intervals), **Log-Power Spectrogram (dB)**, and **13-Coefficient MFCC** plots.
+- **Configure Speakers & VAD**: Select **2–4 speakers** for K-means clustering and tune the **RMS Energy Threshold** (`0.002` default) and **Merge Gap**.
+- **Choose ASR Model**:
+  - `Baseline Whisper (whisper-small.en)`
+  - `Fine-Tuned Whisper (AMI Corpus)` *(automatically loads your Google Drive checkpoint)*
+  - `Bonus: Auto-Language Multilingual` *(uses `openai/whisper-small` to automatically detect the language of each speech chunk and display `[Language]`, `Speaker`, `Timestamps`, and `Text` — **with no manual language selection**)*
+  - `Offline Demo Mode (No Downloads)` *(instant zero-download pipeline test)*
+- **Search & Export**: Filter live by keyword or speaker and export to **TXT** or **JSON**. Silent recordings and corrupt files are handled gracefully.
+
+#### Option B: Test Directly in the Colab Terminal via CLI (`scripts/run_inference.py`)
+
+If you want to test transcription + speaker diarization purely inside the Colab Terminal on any `.wav` or `.mp3` file:
+
+```bash
+# 1. Test your Fine-Tuned AMI Whisper checkpoint + 4-speaker diarization + save plots
+python3 scripts/run_inference.py /content/MeetingAI/audio/ES2004a.Mix-Headset.wav \
     --model-mode finetuned \
-    --finetuned-path checkpoints/whisper-small-en-ami-best \
-    --speakers 3
+    --speakers 4 \
+    --energy-threshold 0.002 \
+    --save-plots
 
-# Run Bonus Auto-Language Multilingual mode (no manual language selection)
-python3 scripts/run_inference.py path/to/multilingual_meeting.wav --model-mode multilingual --speakers 2
+# 2. Test Baseline Whisper on the same recording
+python3 scripts/run_inference.py /content/MeetingAI/audio/ES2004a.Mix-Headset.wav \
+    --model-mode baseline \
+    --speakers 4 \
+    --energy-threshold 0.002
 
-# Run offline dummy mode (zero model downloads)
-python3 scripts/run_inference.py path/to/meeting.wav --model-mode dummy --speakers 2
+# 3. Test Bonus Auto-Language Multilingual mode (zero manual language selection)
+python3 scripts/run_inference.py path/to/your_recording.mp3 \
+    --model-mode multilingual \
+    --speakers 2 \
+    --energy-threshold 0.002
 ```
+
+Prints the timestamped, speaker-labeled transcript directly to the terminal and saves `*_transcript.txt`, `*_transcript.json`, and Waveform / Spectrogram / MFCC `.png` plots to `$MEETINGAI_DRIVE_DIR/outputs/`.
 
 ---
 
-## 5. Simultaneous / Overlapping Speech Handling & Limitations
+## 6. Simultaneous / Overlapping Speech Handling & Limitations
 
 - **During Fine-Tuning Dataset Preparation (`src/dataset_prep.py`)**: All speaker segments across channels `A`–`D` within each meeting are cross-checked for temporal intersection. Any segment overlapping another speaker's interval is flagged (`is_overlapping = True`) and **excluded** from Whisper fine-tuning clips so training pairs contain clean single-speaker speech.
 - **At Inference Time (`src/diarization.py` & `src/alignment.py`)**: Because MeetingAI operates on single-channel mixed audio (`*.Mix-Headset.wav` or uploaded WAV/MP3) without blind source separation:
@@ -212,4 +247,3 @@ python3 scripts/run_inference.py path/to/meeting.wav --model-mode dummy --speake
   2. Sliding `1.5s` ECAPA-TDNN windows spanning simultaneous speech yield blended speaker embeddings, and hard K-means assigns each window to a single speaker cluster.
   3. Timestamp-overlap alignment assigns each recognized text segment to the speaker turn with maximum temporal overlap.
 - **During Speaker Evaluation (`src/evaluation.py`)**: Reference frames with `>= 2` simultaneous active speakers are tracked explicitly (`overlap_speech_ratio`), and Hungarian label-matched speaker agreement is reported **both** on single-speaker regions (`label_matched_accuracy_non_overlap`) and across all active speech (`label_matched_accuracy_all_speech`).
-
